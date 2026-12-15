@@ -1,0 +1,37 @@
+|--- Frequency <= 4.50
+|   |--- CustomerTenureDays <= 23.88
+|   |   |--- Recency <= 143.43
+|   |   |   |--- UniqueProducts <= 1.50
+|   |   |   |   |--- truncated branch of depth 2
+|   |   |   |--- UniqueProducts >  1.50
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |--- Recency >  143.43
+|   |   |   |--- Recency <= 263.97
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |   |--- Recency >  263.97
+|   |   |   |   |--- truncated branch of depth 3
+|   |--- CustomerTenureDays >  23.88
+|   |   |--- UniqueProducts <= 44.50
+|   |   |   |--- Recency <= 78.40
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |   |--- Recency >  78.40
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |--- UniqueProducts >  44.50
+|   |   |   |--- Monetary <= 473.89
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |   |--- Monetary >  473.89
+|   |   |   |   |--- truncated branch of depth 3
+|--- Frequency >  4.50
+|   |--- UniqueProducts <= 176.00
+|   |   |--- TotalQuantity <= 567.00
+|   |   |   |--- Monetary <= 506.48
+|   |   |   |   |--- class: 0
+|   |   |   |--- Monetary >  506.48
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |--- TotalQuantity >  567.00
+|   |   |   |--- CustomerTenureDays <= 229.86
+|   |   |   |   |--- truncated branch of depth 3
+|   |   |   |--- CustomerTenureDays >  229.86
+|   |   |   |   |--- truncated branch of depth 3
+|   |--- UniqueProducts >  176.00
+|   |   |--- class: 1
