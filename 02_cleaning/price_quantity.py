@@ -1,11 +1,22 @@
 import argparse
+import importlib.util
 import os
+from pathlib import Path
 import re
 
 import numpy as np
 import pandas as pd
 
-PRODUCT_CODE_RE = re.compile(r"^\d{5}")
+
+def _load_special_stockcode():
+    path = Path(__file__).resolve().parent / "special_stockcode.py"
+    spec = importlib.util.spec_from_file_location("special_stockcode", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_SPECIAL_MOD = _load_special_stockcode()
 IQR_K_EXTREME = 3.0
 IQR_K_HIGH = 1.5
 PRICE_RATIO_HIGH = 10.0
@@ -49,7 +60,12 @@ def load_data(path: str) -> pd.DataFrame:
 
 
 def is_special_code(stock_code: pd.Series) -> pd.Series:
-    return ~stock_code.astype(str).str.match(PRODUCT_CODE_RE)
+    """Use the canonical StockCode classifier from special_stockcode.py."""
+    group_map = {
+        code: _SPECIAL_MOD.classify_stock_code(code) in _SPECIAL_MOD.KEPT_GROUPS
+        for code in stock_code.unique()
+    }
+    return ~stock_code.map(group_map).astype(bool)
 
 
 def is_cancel_invoice(invoice_no: pd.Series) -> pd.Series:
@@ -102,14 +118,22 @@ def summarize_nonpositive_price(df: pd.DataFrame) -> pd.DataFrame:
 
 def detect_price_quantity_anomalies(df: pd.DataFrame,
                                     k_extreme: float = IQR_K_EXTREME,
-                                    k_high: float = IQR_K_HIGH):
+                                    k_high: float = IQR_K_HIGH,
+                                    fit_mask: pd.Series | None = None):
     d = df.copy()
+    if "RowID" not in d.columns:
+        d.insert(0, "RowID", d.index + 2)
     q, p = d["Quantity"], d["UnitPrice"]
-    cancel = is_cancel_invoice(d["InvoiceNo"])
+    inv_upper = d["InvoiceNo"].astype(str).str.strip().str.upper()
+    cancel = inv_upper.str.startswith("C")
+    adj = inv_upper.str.startswith("A")
     special = is_special_code(d["StockCode"])
     has_cust = d["CustomerID"].notna()
 
-    base = (q > 0) & (p > 0) & ~special & ~cancel
+    fit_series = pd.Series(True, index=d.index) if fit_mask is None else fit_mask.reindex(d.index).fillna(False).astype(bool)
+    base = (q > 0) & (p > 0) & ~special & ~cancel & ~adj & fit_series
+    if not base.any():
+        base = (q > 0) & (p > 0) & ~special & ~cancel & ~adj
     qty_extreme = log_iqr_fence(q[base], k_extreme)
     qty_high = log_iqr_fence(q[base], k_high)
     val_extreme = log_iqr_fence((q * p)[base], k_extreme)
@@ -135,16 +159,19 @@ def detect_price_quantity_anomalies(df: pd.DataFrame,
 
     kept_sale = d["PQ_Category"].isin(["NORMAL_SALE", "CANCEL_RETURN"])
     sale_rows = d["PQ_Category"] == "NORMAL_SALE"
-    grp = d[sale_rows].groupby("StockCode")["UnitPrice"]
-    med = grp.transform("median")
-    cnt = grp.transform("size")
+    fit_sales = d.loc[sale_rows & fit_series]
+    if fit_sales.empty:
+        fit_sales = d.loc[sale_rows]
+    price_stats = fit_sales.groupby("StockCode")["UnitPrice"].agg(med="median", cnt="size")
+    med = d.loc[sale_rows, "StockCode"].map(price_stats["med"])
+    cnt = d.loc[sale_rows, "StockCode"].map(price_stats["cnt"]).fillna(0)
     ratio = (d.loc[sale_rows, "UnitPrice"] / med).where(cnt >= MIN_ROWS_PER_STOCK)
 
     d["FLAG_HIGH_QTY"] = False
     d["FLAG_PRICE_SUSPECT"] = False
     d["FLAG_HIGH_VALUE"] = False
     d.loc[sale_rows, "FLAG_HIGH_QTY"] = q[sale_rows] > qty_high
-    d.loc[sale_rows, "FLAG_PRICE_SUSPECT"] = (ratio > PRICE_RATIO_HIGH) | (ratio < PRICE_RATIO_LOW)
+    d.loc[sale_rows, "FLAG_PRICE_SUSPECT"] = ((ratio > PRICE_RATIO_HIGH) | (ratio < PRICE_RATIO_LOW)).fillna(False)
     d.loc[kept_sale, "FLAG_HIGH_VALUE"] = (q * p).abs()[kept_sale] > val_extreme
 
     thresholds = {
@@ -155,12 +182,42 @@ def detect_price_quantity_anomalies(df: pd.DataFrame,
     return d, thresholds
 
 
-def compute_total_spent(df: pd.DataFrame, winsor_q: float = WINSOR_Q) -> pd.DataFrame:
+def analyze_price_quantity(
+    df: pd.DataFrame,
+    fit_mask: pd.Series | None = None,
+    k_extreme: float = IQR_K_EXTREME,
+    k_high: float = IQR_K_HIGH,
+) -> tuple[pd.DataFrame, dict]:
+    """Return per-RowID price/quantity flags without dropping any rows."""
+    annotated, thr = detect_price_quantity_anomalies(
+        df, k_extreme=k_extreme, k_high=k_high, fit_mask=fit_mask
+    )
+    q, p = annotated["Quantity"], annotated["UnitPrice"]
+    out = pd.DataFrame({
+        "RowID": annotated["RowID"].to_numpy(),
+        "PQ_Category": annotated["PQ_Category"].to_numpy(),
+        "PQ_Action": annotated["PQ_Action"].to_numpy(),
+        "Flag_InvalidPriceOrZeroQty": ((p < 0) | (q == 0)).astype(bool).to_numpy(),
+        "Flag_ZeroPrice": ((p == 0) & (q > 0)).astype(bool).to_numpy(),
+        "Flag_FreeGiftReview": ((p == 0) & (q > 0) & annotated["CustomerID"].notna()).astype(bool).to_numpy(),
+        "Flag_ExtremeQty": (q.abs() > thr["qty_extreme"]).astype(bool).to_numpy(),
+    }, index=annotated.index)
+    return out, thr
+
+
+def compute_total_spent(
+    df: pd.DataFrame,
+    winsor_q: float = WINSOR_Q,
+    fit_mask: pd.Series | None = None,
+) -> pd.DataFrame:
     d = df.copy()
     d["TotalSpent"] = (d["Quantity"] * d["UnitPrice"]).round(2)
     if "PQ_Category" in d.columns:
         d.loc[d["PQ_Category"] == "FREE_GIFT", "TotalSpent"] = 0.0
-    pos = d.loc[d["TotalSpent"] > 0, "TotalSpent"]
+    fit_series = pd.Series(True, index=d.index) if fit_mask is None else fit_mask.reindex(d.index).fillna(False).astype(bool)
+    pos = d.loc[(d["TotalSpent"] > 0) & fit_series, "TotalSpent"]
+    if pos.empty:
+        pos = d.loc[d["TotalSpent"] > 0, "TotalSpent"]
     cap = float(pos.quantile(winsor_q)) if len(pos) else np.nan
     d["TotalSpent_capped"] = d["TotalSpent"].clip(upper=cap)
     d.attrs["spent_cap"] = cap

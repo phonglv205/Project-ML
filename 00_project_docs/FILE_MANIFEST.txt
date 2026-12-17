@@ -2,27 +2,31 @@ ONLINE RETAIL PROJECT - FILE MANIFEST
 ======================================
 
 README.md
-  Master context, quy trình 5 phase, thiết kế các module tiền xử lý và mục tiêu dự án cá nhân.
+  Tài liệu tổng quan, kiến trúc 5 giai đoạn, hướng dẫn cài đặt, chạy và kết quả thực tế.
 
 main.py
-  Pipeline Data Cleaning hợp nhất (Phase 2): đọc dữ liệu gốc, chạy 5 module không double-count,
-  áp dụng bảng rule ưu tiên thống nhất và xuất dữ liệu sạch + báo cáo before/after.
+  Pipeline Data Cleaning hợp nhất: đọc Online Retail.xlsx, validate schema, gán RowID,
+  chạy 5 module phân tích, merge flags, fit ngưỡng chỉ trên History Period (chống leakage),
+  áp dụng bảng rule ưu tiên thống nhất, chạy 14 kiểm tra validation và xuất dữ liệu sạch + báo cáo.
 
 00_project_docs/
-  RULES_TO_FINALIZE.md              Phase 1 Audit: đối chiếu code/report, overlap, xung đột và bảng rule cuối.
-  MODEL_COMPARISON_REPORT.md        Phase 4-5: báo cáo đánh giá & so sánh Decision Tree vs SVM.
+  AUDIT_REPORT.md                   Báo cáo audit toàn bộ repository (Phase 1).
+  RULES_TO_FINALIZE.md              Phân tích 6 xung đột và chốt bảng quy tắc làm sạch (Phase 2).
+  FEATURE_DICTIONARY.md             Từ điển 17 cột customer-level, phân tích tương quan, cohort & censoring.
+  MODEL_EVALUATION.md               Đánh giá chi tiết và so sánh Decision Tree vs SVM theo 8 tiêu chí.
+  MODEL_COMPARISON_REPORT.md        Tóm tắt đối chiếu hiệu năng hai mô hình trên tập Test.
   FILE_MANIFEST.txt                 Danh mục cấu trúc file và vai trò từng thành phần trong dự án.
 
 01_data/
   raw/
-    Online Retail.xlsx              Dataset gốc UCI Online Retail (541.909 dòng x 8 cột).
+    Online Retail.xlsx              Dataset gốc UCI Online Retail (541,909 dòng x 8 cột).
 
 02_cleaning/
   missing_customers.py              Module 1: phân tích & phân loại thiếu CustomerID (R1..R6).
-  cancellation.py                   Module 2: phân loại hủy đơn (C), điều chỉnh kho, mua hợp lệ.
-  price_quantity.py                 Module 3: kiểm tra UnitPrice, Quantity, Extreme Qty, TotalSpent.
-  special_stockcode.py              Module 4: phân loại StockCode sản phẩm thật vs mã đặc biệt.
-  duplicate_consistency.py          Module 5: phát hiện exact duplicate + gắn cờ consistency.
+  cancellation.py                   Module 2: phân loại hủy đơn (C), hóa đơn điều chỉnh (A), điều chỉnh kho, mua hợp lệ.
+  price_quantity.py                 Module 3: kiểm tra UnitPrice, Quantity, Extreme Qty, TotalSpent (hỗ trợ fit_mask chống leakage).
+  special_stockcode.py              Module 4: bộ phân loại StockCode chuẩn (sản phẩm thật vs phí/chiết khấu/voucher/điều chỉnh).
+  duplicate_consistency.py          Module 5: phát hiện exact duplicate (8 cột gốc), DuplicateGroupID, RepeatCount & consistency.
 
 03_reports/
   missing_customers_report.csv              Báo cáo kiểm tra thiếu CustomerID (Module 1).
@@ -32,24 +36,32 @@ main.py
   duplicate_consistency_report.csv          Báo cáo duplicate bản đầu (Module 5).
   duplicate_consistency_report_enhanced.csv Báo cáo duplicate + consistency theo từng dòng (Module 5).
   duplicate_group_summary.csv               Báo cáo duplicate tổng hợp theo nhóm (Module 5).
+  before_after_comparison.csv               Bảng validation 14 chỉ tiêu Before/After/Difference/Status.
+  final_decision_summary.csv                Tổng hợp số dòng và tỷ lệ theo FinalDecision.
+  review_cases_report.csv                   Báo cáo các trường hợp biên cần lưu ý (vd: FREE_GIFT).
 
 04_processed/
-  cleaned_transactions.csv          Dataset giao dịch sạch cuối cùng (399.655 dòng).
-  cleaning_before_after.csv         Bảng so sánh các chỉ số Before / After khi làm sạch.
-  cleaning_removal_summary.csv      Thống kê số dòng giữ/loại theo từng FinalReason (tổng = 541.909).
+  cleaned_transactions.csv          Dataset giao dịch sạch cho customer-level modeling (399,655 dòng).
+  anonymous_transactions.csv        Dataset bán hàng vãng lai hợp lệ giữ riêng (131,387 dòng, KEEP_SEPARATELY).
+  cleaning_audit.csv                Bảng audit đầy đủ 541,909 dòng kèm RowID, toàn bộ cờ, FinalDecision & FinalReason.
+  cleaning_summary.csv              Thống kê số dòng theo FinalDecision và FinalReason.
+  cleaning_before_after.csv         Bản lưu bảng Before/After tại 04_processed.
+  cleaning_removal_summary.csv      Bản tương thích ngược của cleaning_summary.csv.
 
 05_feature_engineering/
-  customer_features.py              Phase 3: aggregate customer-level, chia History/Prediction chống leakage.
-  customer_dataset.csv              Dataset mức khách hàng (3.612 khách hàng, 13 features + Return).
-  feature_summary.csv               Thống kê mô tả các feature số.
+  customer_features.py              Aggregate mức khách hàng, chia History/Prediction chống leakage.
+  customer_dataset.csv              Dataset mức khách hàng (3,612 khách hàng x 17 cột).
+  feature_summary.csv               Thống kê mô tả và kiểm tra missing các feature số.
+  label_cohort_summary.csv          Thống kê mốc thời gian, cohort bị loại và phân bố nhãn Return.
+  feature_correlation.csv           Ma trận tương quan Pearson giữa các feature đầu vào.
 
 06_modeling/
-  common.py                         Tiện ích dùng chung (FEATURE_COLS, train/test split, metrics, CM).
+  common.py                         Tiện ích dùng chung (FEATURE_COLS, train/test split, metrics, Balanced Accuracy, CM).
   evaluate_compare.py               Script chạy cả 2 model và xuất bảng so sánh.
   decision_tree/
-    decision_tree.py                Model 1: Decision Tree Classifier + GridSearchCV.
+    decision_tree.py                Model 1: DecisionTreeClassifier + 5-fold GridSearchCV.
   svm/
-    svm.py                          Model 2: StandardScaler + SVC + GridSearchCV.
+    svm.py                          Model 2: Pipeline(StandardScaler + SVC) + 5-fold GridSearchCV.
 
 07_results/
   evaluation_results.csv            Bảng tổng hợp chỉ số đánh giá Decision Tree vs SVM.
@@ -59,3 +71,6 @@ main.py
   figures/
     decision_tree_feature_importance.csv  Độ quan trọng của từng feature từ Decision Tree.
     decision_tree_rules.txt               Luật quyết định (max_depth=3) của Decision Tree.
+
+tests/
+  test_pipeline.py                  Bộ unit & integration tests (unittest) kiểm tra 12 hạng mục toàn dự án.

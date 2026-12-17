@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 from sklearn.model_selection import GridSearchCV
@@ -46,7 +47,9 @@ def train_and_evaluate() -> dict:
         scoring="f1",
         n_jobs=-1,
     )
+    t0 = time.perf_counter()
     grid.fit(X_train, y_train)
+    train_time = round(time.perf_counter() - t0, 2)
     best_model = grid.best_estimator_
 
     train_pred = best_model.predict(X_train)
@@ -60,6 +63,7 @@ def train_and_evaluate() -> dict:
 
     print("=== MÔ HÌNH 2: SUPPORT VECTOR MACHINE (SVM) ===")
     print("Tham số tối ưu:", grid.best_params_)
+    print(f"Thời gian huấn luyện (GridSearchCV 5-fold): {train_time}s")
     print("Chỉ số tập Train:", train_metrics)
     print("Chỉ số tập Test :", test_metrics)
     print("\nMa trận nhầm lẫn (Test):")
@@ -70,6 +74,7 @@ def train_and_evaluate() -> dict:
         **test_metrics,
         "Train_F1": train_metrics["F1"],
         "Overfit_Gap_F1": round(train_metrics["F1"] - test_metrics["F1"], 4),
+        "TrainTimeSec": train_time,
         "BestParams": str(grid.best_params_),
     }
 

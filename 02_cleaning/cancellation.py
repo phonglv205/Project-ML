@@ -7,6 +7,44 @@ import numpy as np
 import pandas as pd
 
 
+def analyze_cancellations(raw_df: pd.DataFrame) -> pd.DataFrame:
+    """Return per-RowID cancellation, adjustment-invoice, and stock-adjustment flags without dropping rows."""
+    df = raw_df.copy()
+    if "RowID" not in df.columns:
+        df.insert(0, "RowID", df.index + 2)
+    inv = df["InvoiceNo"].astype(str).str.strip().str.upper()
+
+    is_adj_inv = inv.str.startswith("A", na=False)
+    is_cancel_code = inv.str.startswith("C", na=False)
+    is_neg_qty = df["Quantity"] < 0
+    is_pos_qty = df["Quantity"] > 0
+
+    is_cancel = is_cancel_code & is_neg_qty
+    is_stock_adj = (~is_cancel_code) & (~is_adj_inv) & is_neg_qty
+
+    conditions = [
+        is_adj_inv,
+        is_cancel,
+        is_stock_adj,
+        (~is_cancel_code) & (~is_adj_inv) & is_pos_qty,
+    ]
+    labels = [
+        "Dieu_Chinh_No_Xau",
+        "Huy_Don_Hoan_Tra",
+        "Dieu_Chinh_Kho",
+        "Mua_Hang_Hop_Le",
+    ]
+    tx_type = np.select(conditions, labels, default="Bat_Thuong_Khac")
+
+    return pd.DataFrame({
+        "RowID": df["RowID"].to_numpy(),
+        "Flag_AdjustmentInvoice": is_adj_inv.astype(bool).to_numpy(),
+        "Flag_Cancellation": is_cancel.astype(bool).to_numpy(),
+        "Flag_StockAdjustment": is_stock_adj.astype(bool).to_numpy(),
+        "TransactionType": tx_type,
+    }, index=df.index)
+
+
 def classify_and_filter_cancellations(
     raw_df: pd.DataFrame,
     keep_cancellations_for_revenue: bool = True,
@@ -14,7 +52,7 @@ def classify_and_filter_cancellations(
     df = raw_df.copy()
     df["InvoiceNo"] = df["InvoiceNo"].astype(str).str.strip()
 
-    is_cancel_code = df["InvoiceNo"].str.startswith("C", na=False)
+    is_cancel_code = df["InvoiceNo"].str.upper().str.startswith("C", na=False)
     is_neg_qty = df["Quantity"] < 0
     is_pos_qty = df["Quantity"] > 0
 

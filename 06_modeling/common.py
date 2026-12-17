@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
+    balanced_accuracy_score,
     confusion_matrix,
     f1_score,
     precision_score,
@@ -55,10 +56,24 @@ def compute_metrics(y_true, y_pred, y_prob=None) -> dict:
         "Precision": round(float(precision_score(y_true, y_pred, zero_division=0)), 4),
         "Recall": round(float(recall_score(y_true, y_pred, zero_division=0)), 4),
         "F1": round(float(f1_score(y_true, y_pred, zero_division=0)), 4),
+        "Balanced_Accuracy": round(float(balanced_accuracy_score(y_true, y_pred)), 4),
     }
     if y_prob is not None:
         metrics["ROC_AUC"] = round(float(roc_auc_score(y_true, y_prob)), 4)
     return metrics
+
+
+def summarize_class_balance(y) -> dict:
+    n = len(y)
+    n1 = int((y == 1).sum())
+    n0 = int((y == 0).sum())
+    return {
+        "total": n,
+        "return_0": n0,
+        "return_1": n1,
+        "pct_0": round(n0 / n * 100, 2) if n else 0.0,
+        "pct_1": round(n1 / n * 100, 2) if n else 0.0,
+    }
 
 
 def save_confusion_matrix(y_true, y_pred, out_path: Path) -> pd.DataFrame:

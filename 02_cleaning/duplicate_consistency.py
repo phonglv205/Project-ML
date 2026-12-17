@@ -1,35 +1,38 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 
+def _load_special_stockcode():
+    path = Path(__file__).resolve().parent / "special_stockcode.py"
+    spec = importlib.util.spec_from_file_location("special_stockcode", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_SPECIAL_MOD = _load_special_stockcode()
 SPECIAL_CODES_REMOVE = {
-    "POST",
-    "DOT",
-    "M",
-    "C2",
-    "D",
-    "S",
-    "BANK CHARGES",
-    "AMAZONFEE",
-    "CRUK",
-    "B",
-    "GIFT_0001_10",
-    "GIFT_0001_20",
-    "GIFT_0001_30",
-    "GIFT_0001_40",
-    "GIFT_0001_50",
+    code for code, grp in _SPECIAL_MOD.SPECIAL_CODE_GROUPS.items()
+    if grp not in _SPECIAL_MOD.KEPT_GROUPS
 }
-
 SPECIAL_CODES_KEEP = {
-    "PADS",
+    code for code, grp in _SPECIAL_MOD.SPECIAL_CODE_GROUPS.items()
+    if grp in _SPECIAL_MOD.KEPT_GROUPS
 }
-
-SPECIAL_PREFIXES_KEEP = ("DCGS",)
+SPECIAL_PREFIXES_REMOVE = tuple(
+    p for p, grp in _SPECIAL_MOD.PREFIX_GROUPS.items()
+    if grp not in _SPECIAL_MOD.KEPT_GROUPS
+)
+SPECIAL_PREFIXES_KEEP = tuple(
+    p for p, grp in _SPECIAL_MOD.PREFIX_GROUPS.items()
+    if grp in _SPECIAL_MOD.KEPT_GROUPS
+)
 
 
 def load_data(input_path: str | Path) -> pd.DataFrame:
@@ -82,12 +85,12 @@ def is_negative_qty_non_cancellation(df: pd.DataFrame) -> pd.Series:
 
 
 def is_special_code_remove(df: pd.DataFrame) -> pd.Series:
-    return df["_StockCode_str"].isin(SPECIAL_CODES_REMOVE)
+    code = df["_StockCode_str"]
+    return code.isin(SPECIAL_CODES_REMOVE) | code.str.startswith(SPECIAL_PREFIXES_REMOVE, na=False)
 
 
 def is_special_code_keep(df: pd.DataFrame) -> pd.Series:
     code = df["_StockCode_str"]
-
     return (
         code.isin(SPECIAL_CODES_KEEP)
         | code.str.startswith(SPECIAL_PREFIXES_KEEP, na=False)
@@ -95,19 +98,39 @@ def is_special_code_keep(df: pd.DataFrame) -> pd.Series:
 
 
 def is_special_code(df: pd.DataFrame) -> pd.Series:
-    return is_special_code_remove(df) & ~is_special_code_keep(df)
+    group_map = {
+        c: _SPECIAL_MOD.classify_stock_code(c) in _SPECIAL_MOD.KEPT_GROUPS
+        for c in df["_StockCode_str"].unique()
+    }
+    return ~df["_StockCode_str"].map(group_map).astype(bool)
 
 
 def calculate_extreme_quantity_mask(
     df: pd.DataFrame,
     k: float = 3.0,
+    fit_mask: pd.Series | None = None,
 ) -> tuple[pd.Series, float]:
+    fit_series = (
+        pd.Series(True, index=df.index)
+        if fit_mask is None
+        else fit_mask.reindex(df.index).fillna(False).astype(bool)
+    )
     normal_base = (
         df["Quantity"].gt(0)
         & df["UnitPrice"].gt(0)
         & ~is_special_code(df)
         & ~df["_InvoiceNo_str"].str.startswith("C", na=False)
+        & ~df["_InvoiceNo_str"].str.startswith("A", na=False)
+        & fit_series
     )
+    if not normal_base.any():
+        normal_base = (
+            df["Quantity"].gt(0)
+            & df["UnitPrice"].gt(0)
+            & ~is_special_code(df)
+            & ~df["_InvoiceNo_str"].str.startswith("C", na=False)
+            & ~df["_InvoiceNo_str"].str.startswith("A", na=False)
+        )
 
     values = df.loc[normal_base, "Quantity"]
     values = values[values > 0]
@@ -148,9 +171,8 @@ def detect_exact_duplicates(
 
     key = (
         dup[original_columns]
-        .astype(object)
-        .fillna("<NA>")
         .astype(str)
+        .replace({"nan": "<NA>", "None": "<NA>", "NaT": "<NA>"})
         .agg("||".join, axis=1)
     )
 
@@ -324,6 +346,45 @@ def build_row_report(
     return result[columns].sort_values(
         by=["InvoiceNo", "StockCode", "RowID"]
     ).reset_index(drop=True)
+
+
+def analyze_duplicates(
+    df: pd.DataFrame,
+    fit_mask: pd.Series | None = None,
+) -> tuple[pd.DataFrame, dict]:
+    """Analyze exact duplicates across all rows and return per-RowID tracking columns."""
+    work = df.copy()
+    if "RowID" not in work.columns:
+        work.insert(0, "RowID", work.index + 2)
+    if "_InvoiceNo_str" not in work.columns:
+        work["_InvoiceNo_str"] = work["InvoiceNo"].astype(str).str.strip().str.upper()
+    if "_StockCode_str" not in work.columns:
+        work["_StockCode_str"] = work["StockCode"].astype(str).str.strip().str.upper()
+
+    dup, _ = detect_exact_duplicates(work)
+
+    out = pd.DataFrame({
+        "RowID": work["RowID"].to_numpy(),
+        "DuplicateGroupID": np.zeros(len(work), dtype=np.int64),
+        "RepeatCount": np.ones(len(work), dtype=np.int64),
+        "IsRepresentative": np.ones(len(work), dtype=bool),
+        "Flag_IsDuplicateGroup": np.zeros(len(work), dtype=bool),
+        "Flag_IsExactDuplicateExtra": np.zeros(len(work), dtype=bool),
+    }, index=work.index)
+
+    if not dup.empty:
+        out.loc[dup.index, "DuplicateGroupID"] = dup["DuplicateGroupID"].to_numpy()
+        out.loc[dup.index, "RepeatCount"] = dup["RepeatCount"].to_numpy()
+        out.loc[dup.index, "IsRepresentative"] = dup["IsRepresentative"].to_numpy()
+        out.loc[dup.index, "Flag_IsDuplicateGroup"] = True
+        out.loc[dup.index, "Flag_IsExactDuplicateExtra"] = (~dup["IsRepresentative"]).to_numpy()
+
+    stats = {
+        "duplicate_groups": int(dup["DuplicateGroupID"].nunique()) if not dup.empty else 0,
+        "rows_in_duplicate_groups": int(len(dup)),
+        "duplicate_extra_rows": int(out["Flag_IsExactDuplicateExtra"].sum()),
+    }
+    return out, stats
 
 
 def analyze_duplicate_consistency(

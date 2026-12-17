@@ -1,0 +1,15 @@
+﻿Item,Value
+Dataset Min InvoiceDate,2010-12-01 08:26:00
+Dataset Max InvoiceDate,2011-12-09 12:50:00
+Cutoff (History Period End),2011-09-30 23:59:59
+History Duration (Days),303.65
+"Prediction Duration (Days, censored mid-day 12:50)",69.53
+History Rows,268701
+Prediction Rows,130954
+Total Clean Customers,4361
+Eligible Cohort Customers (>=1 purchase in History),3612
+Excluded Cancel-Only Customers in History,35
+Excluded New Customers (Prediction Period only),714
+Return=1 Count,1837
+Return=0 Count,1775
+Negative Monetary Customers,3

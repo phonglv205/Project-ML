@@ -1,0 +1,15 @@
+﻿Metric,Before,After,Difference,Status
+Input Rows,541909.0,541909.0,0.0,PASS
+Kept Rows (Customer-level Modeling),0.0,399655.0,399655.0,PASS
+Kept Separately (Anonymous Sales),0.0,131387.0,131387.0,PASS
+Removed Rows (Total),0.0,10867.0,10867.0,PASS
+RowID Count (Audit),541909.0,541909.0,0.0,PASS
+Exact Duplicate Extra Rows,5268.0,0.0,-5268.0,PASS
+Missing CustomerID Rows,135080.0,0.0,-135080.0,PASS
+Invalid Quantity Rows (0 or Non-C < 0),1336.0,0.0,-1336.0,PASS
+Invalid UnitPrice Rows (<= 0),2517.0,0.0,-2517.0,PASS
+Non-Product StockCode Rows,2946.0,0.0,-2946.0,PASS
+Unique Customers,4372.0,4361.0,-11.0,INFO
+Unique Invoices,25900.0,21781.0,-4119.0,INFO
+Unique StockCodes,4070.0,3676.0,-394.0,INFO
+Total Net Revenue (TotalSpent),9747747.93,8265476.93,-1482271.0,INFO

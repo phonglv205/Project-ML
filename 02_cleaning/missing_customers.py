@@ -5,9 +5,10 @@ import argparse
 import pandas as pd
 
 NON_PRODUCT_CODES = {
-    "POST", "DOT", "M", "S", "D", "C2", "B", "PADS",
+    "POST", "DOT", "M", "S", "D", "C2", "B",
     "BANK CHARGES", "AMAZONFEE", "CRUK",
 }
+NON_PRODUCT_PREFIXES = ("GIFT_",)
 
 RULE_DESCRIPTIONS = {
     "R1_ADJUSTMENT_INVOICE": "Hóa đơn điều chỉnh nợ xấu (InvoiceNo bắt đầu bằng 'A') -> loại",
@@ -21,14 +22,31 @@ RULE_DESCRIPTIONS = {
 
 
 def classify_missing_rows(df: pd.DataFrame) -> pd.Series:
-    inv = df["InvoiceNo"].astype(str)
+    inv = df["InvoiceNo"].astype(str).str.strip().str.upper()
+    sc = df["StockCode"].astype(str).str.strip().str.upper()
     reason = pd.Series("R6_ANONYMOUS_SALE", index=df.index)
     reason[(df["UnitPrice"] <= 0) | (df["Quantity"] <= 0)] = "R5_INVALID_VALUE"
-    reason[df["StockCode"].astype(str).str.upper().isin(NON_PRODUCT_CODES)] = "R4_NON_PRODUCT_CODE"
+    reason[sc.isin(NON_PRODUCT_CODES) | sc.str.startswith(NON_PRODUCT_PREFIXES)] = "R4_NON_PRODUCT_CODE"
     reason[inv.str.startswith("C")] = "R3_CANCELLED"
     reason[df["Description"].isna()] = "R2_MISSING_DESCRIPTION"
     reason[inv.str.startswith("A")] = "R1_ADJUSTMENT_INVOICE"
     return reason
+
+
+def analyze_missing_customers(df: pd.DataFrame) -> pd.DataFrame:
+    """Return per-RowID missing-CustomerID flags and R1..R6 reasons without dropping rows."""
+    work = df.copy()
+    if "RowID" not in work.columns:
+        work.insert(0, "RowID", work.index + 2)
+    miss = work["CustomerID"].isna()
+    reasons = pd.Series("", index=work.index, dtype=object)
+    if miss.any():
+        reasons.loc[miss] = classify_missing_rows(work.loc[miss])
+    return pd.DataFrame({
+        "RowID": work["RowID"].to_numpy(),
+        "Flag_MissingCustomer": miss.astype(bool).to_numpy(),
+        "MissingCustomerReason": reasons.to_numpy(),
+    }, index=work.index)
 
 
 def handle_missing_customers(df: pd.DataFrame):
@@ -192,9 +210,9 @@ def main():
     known, unid, report = handle_missing_customers(_load(a.input))
     report.to_csv(a.report, index=False, encoding="utf-8-sig")
     if a.save_clean:
-        known.to_csv(a.save_clean, index=False)
+        known.to_csv(a.save_clean, index=False, encoding="utf-8-sig")
     if a.save_unidentified:
-        unid.to_csv(a.save_unidentified, index=False)
+        unid.to_csv(a.save_unidentified, index=False, encoding="utf-8-sig")
     print(f"known={len(known):,}  unidentified={len(unid):,}  -> {a.report}")
     print(unid["missing_reason"].value_counts().to_string())
 

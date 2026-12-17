@@ -1,1282 +1,272 @@
-# MASTER CONTEXT DỰ ÁN MACHINE LEARNING – ONLINE RETAIL
+# Online Retail Customer Return Prediction
 
-Tài liệu tổng quan và ngữ cảnh chính cho dự án cá nhân Machine Learning. Hãy đọc toàn bộ nội dung này trước khi phân tích code hoặc đưa ra thay đổi.
-
----
-
-# I. THÔNG TIN TỔNG QUAN DỰ ÁN
-
-## 1. Tên đề tài
-
-**Xây dựng mô hình học máy kết hợp Decision Tree và Support Vector Machine (SVM) để dự đoán khả năng khách hàng quay lại mua hàng dựa trên lịch sử giao dịch.**
-
-Tên tiếng Anh có thể dùng:
-
-**Building a Machine Learning Model Combining Decision Tree and Support Vector Machine (SVM) to Predict Customer Repeat Purchase Based on Transaction History.**
-
-## 2. Bối cảnh bài toán
-
-Dự án sử dụng dữ liệu giao dịch của một cửa hàng bán lẻ trực tuyến để xây dựng mô hình dự đoán:
-
-> Một khách hàng đã từng mua hàng có khả năng quay lại mua hàng trong một khoảng thời gian tiếp theo hay không?
-
-Bài toán cuối cùng là **classification**, với nhãn dự kiến:
-
-- `Return = 1`: khách hàng quay lại mua hàng.
-- `Return = 0`: khách hàng không quay lại mua hàng.
-
-Mô hình bắt buộc sử dụng ít nhất 2 thuật toán:
-
-1. **Decision Tree**
-2. **Support Vector Machine (SVM)**
-
-Không được chỉ tập trung vào Accuracy. Dự án chú trọng toàn bộ quy trình:
-
-**Data Analysis → Data Cleaning → Preprocessing → Feature Engineering → Feature Selection/Preparation → Model Development → Evaluation → Comparison**
+Dự án Machine Learning dự đoán khả năng khách hàng quay lại mua hàng trong tương lai dựa trên dữ liệu lịch sử giao dịch bán lẻ trực tuyến, kết hợp và so sánh hai thuật toán bắt buộc: **Decision Tree** và **Support Vector Machine (SVM)**.
 
 ---
 
-# II. DATASET
+## 1. Project Overview
 
-## 1. Dataset sử dụng
+Dự án xây dựng một pipeline hoàn chỉnh từ dữ liệu giao dịch thô (`transaction-level`) đến dự đoán hành vi mua lại ở cấp khách hàng (`customer-level`), chú trọng vào:
+- Tính toàn vẹn dữ liệu (`RowID` traceability, không double-count).
+- Tính nhất quán nghiệp vụ khi hợp nhất 5 module tiền xử lý.
+- Ngăn chặn tuyệt đối rò rỉ dữ liệu (**Data Leakage**) ở cả bước tiền xử lý, tách tập thời gian và huấn luyện mô hình.
+- Khả năng giải thích và đối chiếu định lượng giữa **Decision Tree** và **SVM**.
 
-Nguồn:
+## 2. Problem Statement
 
-**UCI Online Retail Dataset**
+Với tập khách hàng đã có ít nhất một giao dịch mua hàng hợp lệ trong giai đoạn lịch sử (**History Period**), bài toán đặt ra là:
 
-File:
+> Khách hàng đó có phát sinh giao dịch mua hàng hợp lệ trong giai đoạn tiếp theo (**Prediction Period**) hay không?
 
-`Online Retail.xlsx`
+Đây là bài toán **phân loại nhị phân (Binary Classification)** với nhãn `Return`:
+- `Return = 1`: Khách hàng có mua hàng hợp lệ trong Prediction Period.
+- `Return = 0`: Khách hàng đủ điều kiện quan sát nhưng không mua hàng hợp lệ trong Prediction Period.
 
-## 2. Kích thước dữ liệu ban đầu
+## 3. Dataset Description
 
-- 541.909 dòng
-- 8 cột
+- **Nguồn:** UCI Online Retail Dataset (`01_data/raw/Online Retail.xlsx`).
+- **Kích thước gốc:** `541,909` dòng × `8` cột (`InvoiceNo`, `StockCode`, `Description`, `Quantity`, `InvoiceDate`, `UnitPrice`, `CustomerID`, `Country`).
+- **Khoảng thời gian:** `2010-12-01 08:26:00` → `2011-12-09 12:50:00`.
+- **Các vấn đề dữ liệu thô:**
+  - `135,080` dòng thiếu `CustomerID`.
+  - `5,268` bản sao trùng lặp hoàn toàn dư thừa (`4,879` nhóm, `10,147` dòng).
+  - `9,288` dòng hóa đơn hủy (`InvoiceNo` bắt đầu bằng `C`, `Quantity < 0`).
+  - `1,336` dòng `Quantity < 0` không phải hóa đơn `C` (điều chỉnh kho).
+  - `3` dòng hóa đơn điều chỉnh nợ xấu (`InvoiceNo` bắt đầu bằng `A`).
+  - `2,517` dòng có `UnitPrice <= 0` (`2,515` bằng `0`, `2` âm).
+  - `2,946` dòng có `StockCode` không phải sản phẩm thật (`POST`, `DOT`, `M`, `C2`, `D`, `S`, `BANK CHARGES`, `AMAZONFEE`, `CRUK`, `B`, `GIFT_*`).
 
-Các cột:
+## 4. Project Objectives
 
-```text
-InvoiceNo
-StockCode
-Description
-Quantity
-InvoiceDate
-UnitPrice
-CustomerID
-Country
-```
+1. Hợp nhất 5 module phân tích làm sạch thành một pipeline thống nhất, bảo toàn `RowID`, không double-count.
+2. Kiểm chứng toàn vẹn dữ liệu đầu vào/ra bằng bộ kiểm tra tự động.
+3. Tạo tập đặc trưng mức khách hàng với cơ chế **Temporal Split** chống Data Leakage.
+4. Huấn luyện, tối ưu siêu tham số (CV chỉ trên train) và so sánh **Decision Tree** với **SVM**.
+5. Lưu trữ đầy đủ tài liệu audit, từ điển đặc trưng, báo cáo đánh giá và bộ unit tests tự động.
 
-## 3. Một số thống kê quan trọng đã kiểm tra
+## 5. Technology Stack
 
-- Missing `CustomerID`: **135.080 dòng**
-- Missing `Description`: **1.454 dòng**
-- `Quantity < 0`: **10.624 dòng**
-- `UnitPrice = 0`: **2.515 dòng**
-- `UnitPrice < 0`: **2 dòng**
-- Cancellation/Return: **9.288 dòng**
-- Exact duplicate extras: **5.268 dòng**
-- Exact duplicate groups: **4.879 nhóm**
-- Rows thuộc duplicate groups: **10.147 dòng**
-- Customers có CustomerID: **4.372**
-- InvoiceNo khác nhau: **25.900**
-- Countries: **38**
+- **Ngôn ngữ:** Python 3.14
+- **Xử lý dữ liệu:** `pandas`, `numpy`, `openpyxl`
+- **Machine Learning:** `scikit-learn` (`DecisionTreeClassifier`, `SVC`, `StandardScaler`, `Pipeline`, `GridSearchCV`)
+- **Kiểm thử:** `unittest` (standard library)
 
-Đây là dữ liệu giao dịch ở mức **transaction-level**, chưa phải dữ liệu ở mức customer-level.
-
----
-
-# III. MỤC TIÊU CUỐI CÙNG CỦA PROJECT
-
-Project phải đi qua các giai đoạn sau:
+## 6. Repository Structure
 
 ```text
-Online Retail.xlsx
-        ↓
-Data Analysis
-        ↓
-Data Cleaning
-        ↓
-Preprocessing
-        ↓
-Cleaned Transactions
-        ↓
-Customer-level Aggregation
-        ↓
-Feature Engineering
-        ↓
-Define Return Label
-        ↓
-Train/Test
-        ↓
-Decision Tree
-        ↓
-SVM
-        ↓
-Evaluation
-        ↓
-Comparison
-        ↓
-Kết luận
-```
-
-Không được bỏ qua giai đoạn preprocessing hoặc feature engineering để đi thẳng vào model.
-
----
-
-# IV. CÁC MODULE TIỀN XỬ LÝ DỮ LIỆU
-
-## Module 1 – Missing CustomerID
-
-### Nhiệm vụ
-
-**Missing CustomerID / Missing Values**
-
-### Mục tiêu
-
-Kiểm tra:
-- CustomerID bị thiếu.
-- Description bị thiếu.
-- Khả năng suy ra CustomerID từ các thông tin khác.
-- Phân biệt khách hàng xác định được và khách hàng vãng lai.
-
-### Kết quả
-
-Có:
-
-**135.080 dòng thiếu CustomerID**, chiếm khoảng **24,93%**.
-
-Có:
-
-**406.829 dòng có CustomerID**.
-
-Có:
-
-**3.710 hóa đơn thiếu CustomerID toàn bộ các dòng**.
-
-Không có hóa đơn bị thiếu CustomerID chỉ một phần.
-
-Đã kiểm tra khả năng suy CustomerID:
-
-- Cùng `InvoiceNo`: không thể suy ra.
-- `InvoiceDate + Country`: độ chính xác chỉ khoảng **11,6%**, không đủ tin cậy.
-- Hóa đơn liền kề: độ chính xác thấp, không dùng.
-
-### Quyết định
-
-**Không tự động điền CustomerID.**
-
-Dòng bán hợp lệ nhưng thiếu CustomerID được xem là:
-
-**Anonymous Sale / khách vãng lai**
-
-và không đưa vào mô hình ở cấp khách hàng.
-
-Có khoảng:
-
-**131.452 dòng anonymous sale hợp lệ**
-
-được giữ riêng.
-
-### Code
-
-```text
-missing_customers.py
-```
-
-### Các rule hiện có
-
-```text
-R1_ADJUSTMENT_INVOICE
-R2_MISSING_DESCRIPTION
-R3_CANCELLED
-R4_NON_PRODUCT_CODE
-R5_INVALID_VALUE
-R6_ANONYMOUS_SALE
-```
-
-### Lưu ý rất quan trọng
-
-Tập `known` từ module `missing_customers.py`:
-
-> không đồng nghĩa với dữ liệu sạch cuối cùng.
-
-Nó chỉ có nghĩa là:
-
-> dòng có CustomerID.
-
-Những dòng này vẫn có thể là:
-- duplicate
-- cancellation
-- invalid price
-- special StockCode
-- extreme quantity
-
----
-
-# V. MODULE 2 – CANCELLATION / RETURN
-
-## Nhiệm vụ
-
-**Cancellation / Return**
-
-### Mục tiêu
-
-Phân biệt:
-- mua hàng bình thường
-- hàng trả/hủy
-- điều chỉnh kho/lỗi
-
-### Quy tắc
-
-Hóa đơn bắt đầu bằng `C` và Quantity < 0:
-
-```text
-Huy_Don_Hoan_Tra
-```
-
-Quantity < 0 nhưng InvoiceNo không bắt đầu bằng C:
-
-```text
-Dieu_Chinh_Kho
-```
-
-Quantity > 0:
-
-```text
-Mua_Hang_Hop_Le
-```
-
-### Kết quả
-
-- 9.288 dòng hủy/hoàn trả.
-- 3.836 hóa đơn hủy.
-- 8.905 dòng có CustomerID.
-- 383 dòng thiếu CustomerID.
-- 3.189 dòng có thể đối chiếu được với đơn gốc theo quy tắc hiện tại.
-- 1.336 dòng Quantity âm nhưng không phải hóa đơn C được phân loại là điều chỉnh kho/lỗi.
-- 531.285 dòng là giao dịch mua hợp lệ.
-
-### Quyết định
-
-Hóa đơn hủy/hoàn trả:
-
-**không nhất thiết xóa ngay**, vì có thể cần giữ để tính doanh thu ròng hoặc các feature liên quan.
-
-Điều chỉnh kho/lỗi:
-
-**đề xuất loại khỏi giao dịch khách hàng.**
-
-### Code
-
-```text
-cancellation.py
-```
-
----
-
-# VI. MODULE 3 – QUANTITY / UNITPRICE / TOTALSPENT
-
-## Nhiệm vụ
-
-**Quantity / UnitPrice / TotalSpent / Outlier**
-
-### Mục tiêu
-
-Phát hiện:
-- giá âm
-- giá bằng 0
-- quantity = 0
-- quantity âm
-- quantity cực đoan
-- giá trị giao dịch cực lớn
-- giá bất thường theo StockCode
-
-### Các nhóm hiện tại
-
-```text
-NEGATIVE_PRICE
-ZERO_QTY
-STOCK_ADJUSTMENT
-FREE_GIFT
-ZERO_PRICE_ENTRY
-SPECIAL_CODE
-EXTREME_QTY
-CANCEL_RETURN
-NEG_QTY_OTHER
-NORMAL_SALE
-```
-
-### Kết quả
-
-- UnitPrice = 0: **2.515**
-- UnitPrice < 0: **2**
-- Quantity < 0: **10.624**
-- Module này loại 5.484 dòng theo quy tắc của chính module.
-
-### TotalSpent
-
-Được tính:
-
-```text
-TotalSpent = Quantity × UnitPrice
-```
-
-Có thêm:
-
-```text
-TotalSpent_capped
-```
-
-để winsorize các giá trị quá lớn.
-
-### Cờ cảnh báo
-
-- `FLAG_HIGH_QTY`: 637
-- `FLAG_PRICE_SUSPECT`: 446
-- `FLAG_HIGH_VALUE`: 134
-
-### Ngưỡng hiện tại
-
-- Quantity cực đoan khoảng **14.641**
-- Quantity cao khoảng **401,3**
-- TotalSpent cao khoảng **1.738,2**
-- Winsorize TotalSpent tại percentile **99,9%**
-
-### Code
-
-```text
-price_quantity.py
-```
-
----
-
-# VII. MODULE 4 – SPECIAL STOCKCODE
-
-## Nhiệm vụ
-
-**Special StockCode**
-
-### Mục tiêu
-
-Phân biệt:
-
-- sản phẩm thật
-- phí vận chuyển
-- phí dịch vụ
-- chiết khấu
-- voucher
-- hàng mẫu
-- điều chỉnh kế toán
-
-### Nhóm mã
-
-```text
-SAN_PHAM
-SAN_PHAM_NGOAI_MAU
-PHI_VAN_CHUYEN
-PHI_DICH_VU
-CHIET_KHAU
-DIEU_CHINH_THU_CONG
-HANG_MAU
-VOUCHER
-```
-
-### Các mã thường loại
-
-```text
-POST
-DOT
-M
-C2
-D
-S
-BANK CHARGES
-AMAZONFEE
-CRUK
-B
-GIFT_0001_10
-GIFT_0001_20
-GIFT_0001_30
-GIFT_0001_40
-GIFT_0001_50
-```
-
-### Một số mã ngoài mẫu nhưng được xác định là sản phẩm thật
-
-```text
-PADS
-DCGS...
-```
-
-### Code
-
-```text
-special_stockcode.py
-```
-
----
-
-# VIII. MODULE 5 – DUPLICATE + CONSISTENCY
-
-## Nhiệm vụ
-
-**Duplicate + Consistency**
-
-### Phiên bản ban đầu
-
-Phiên bản đầu (`analyze_duplicate.py`) tập trung vào:
-- tạo RowID
-- xác định duplicate bằng toàn bộ 8 cột gốc
-- lấy toàn bộ dòng thuộc nhóm duplicate
-- xuất báo cáo
-
-### Phiên bản đã nâng cấp
-
-```text
-duplicate_consistency.py
-```
-
-### Exact Duplicate
-
-Một dòng được xem là exact duplicate khi:
-
-> toàn bộ 8 thuộc tính gốc giống nhau.
-
-Không sử dụng RowID làm khóa duplicate.
-
-### Kết quả
-
-- 4.879 nhóm duplicate
-- 10.147 dòng thuộc nhóm duplicate
-- 5.268 bản sao dư
-- 4.808 nhóm pure exact duplicate
-- 71 nhóm có vấn đề khác
-
-Duplicate có giao với:
-- Missing CustomerID: 85 dòng
-- Cancellation: 69 dòng
-- Invalid Price: 10 dòng
-- Special Code: 8 dòng
-
-### Nguyên tắc
-
-Exact duplicate:
-
-> là duplicate về mặt dữ liệu.
-
-Không được tự động phát biểu:
-
-> “đây chắc chắn là giao dịch sai”.
-
-Vì dataset không có source-line ID hoặc log hệ thống để chứng minh tuyệt đối.
-
-### Quy tắc
-
-Giữ một dòng đại diện:
-
-```text
-KEEP_AS_DUPLICATE_REPRESENTATIVE
-```
-
-Các bản sao dư:
-
-```text
-REMOVE_AS_EXACT_DUPLICATE_EXTRA
-```
-
-Nếu nhóm duplicate đồng thời có lỗi khác, áp dụng thêm rule nghiệp vụ tương ứng.
-
----
-
-# IX. NHỮNG GÌ ĐÃ HOÀN THÀNH
-
-## Đã hoàn thành phần Data Analysis
-
-Đã kiểm tra:
-
-- missing values
-- CustomerID
-- Description
-- cancellation
-- return
-- negative quantity
-- zero price
-- negative price
-- special StockCode
-- outlier Quantity
-- outlier price
-- TotalSpent
-- exact duplicate
-- duplicate consistency
-
-## Đã hoàn thành phần thiết kế rule preprocessing
-
-Mỗi module đã có:
-- code riêng
-- report CSV
-- rule xử lý
-- số liệu trước/sau
-
-## Đã hoàn thành Duplicate + Consistency nâng cao
-
-Có:
-- DuplicateGroupID
-- RepeatCount
-- RowID
-- MissingCustomer
-- Cancellation
-- InvalidPrice
-- SpecialCode
-- ExtremeQuantity
-- ConsistencyReason
-- FinalDecision
-- RowDecision
-
----
-
-# X. NHỮNG VIỆC CHƯA ĐƯỢC LÀM
-
-## 1. Chưa có dataset sạch cuối cùng
-
-Hiện tại:
-
-**chưa được coi là đã có `cleaned_transactions.csv` chính thức.**
-
-Không được lấy output riêng lẻ của bất kỳ module nào làm dataset cuối.
-
-Lý do:
-
-Các module có thể xử lý cùng một transaction.
-
-Ví dụ:
-
-Một dòng có thể đồng thời:
-
-```text
-Duplicate
-+
-Cancellation
-+
-Missing CustomerID
-```
-
-Nếu cộng số dòng bị loại của từng module sẽ bị double-count.
-
----
-
-# XI. CÁC XUNG ĐỘT RULE CẦN GIẢI QUYẾT
-
-## 1. PADS
-
-Module 4 (`special_stockcode.py`):
-
-```text
-PADS → sản phẩm → GIỮ
-```
-
-Nhưng Module 1 (`missing_customers.py`) trước đó có `PADS` trong danh sách non-product.
-
-Phải thống nhất một quy tắc.
-
-## 2. DCGS...
-
-Module 4 (`special_stockcode.py`):
-
-```text
-DCGS... → sản phẩm thật → GIỮ
-```
-
-Trong khi logic Price/Quantity dựa trên mã bắt đầu bằng 5 chữ số có thể coi chúng là special code.
-
-Phải thống nhất.
-
-## 3. Cancellation + SpecialCode
-
-Một transaction có thể vừa:
-- InvoiceNo bắt đầu C
-- Quantity âm
-- StockCode đặc biệt
-
-Phải xác định rule ưu tiên.
-
-## 4. Missing Customer + Cancellation
-
-Một dòng có thể vừa:
-- thiếu CustomerID
-- là cancellation
-
-Không được xử lý độc lập rồi loại hai lần.
-
-## 5. Duplicate + lỗi khác
-
-Một dòng duplicate có thể đồng thời:
-- cancellation
-- missing customer
-- invalid price
-- special code
-
-Phải chỉ có một quyết định cuối cùng.
-
----
-
-# XII. CÁCH XỬ LÝ ĐÚNG TIẾP THEO
-
-KHÔNG nên:
-
-```text
-missing_customers.py output
-→ cancellation.py output
-→ price_quantity.py output
-→ special_stockcode.py output
-→ duplicate_consistency.py output
-```
-
-vì như vậy rất dễ double-count và mất traceability.
-
-Nên:
-
-```text
-                    Online Retail.xlsx
-                           ↓
-                      Tạo RowID
-                           ↓
-              ┌───────────────────────────┐
-              │ 5 module cùng đọc file gốc│
-              └───────────────────────────┘
-                 ↓        ↓       ↓
-              Missing  Cancel  Price...
-                 ↓        ↓       ↓
-              Special  Duplicate
-                 ↓
-            Merge các flags
-                 ↓
-          Final Cleaning Rules
-                 ↓
-        cleaned_transactions.csv
-```
-
----
-
-# XIII. PIPELINE DATA CLEANING CUỐI CÙNG
-
-Cần tạo:
-
-```text
-main.py
-```
-
-`main.py` phải:
-
-1. Đọc file gốc.
-2. Tạo RowID.
-3. Chạy 5 module.
-4. Thu tất cả các flags.
-5. Không double-count.
-6. Xác định `FinalDecision`.
-7. Xác định `FinalReason`.
-8. Xuất dữ liệu sạch.
-9. Xuất báo cáo before/after.
-10. Xuất thống kê số dòng bị loại theo từng nguyên nhân.
-
-Output chính:
-
-```text
-04_processed/cleaned_transactions.csv
-```
-
----
-
-# XIV. DATASET SAU KHI CLEANING
-
-Sau khi có:
-
-```text
-cleaned_transactions.csv
-```
-
-cần kiểm tra:
-
-- còn duplicate hay không
-- còn CustomerID thiếu hay không
-- còn transaction không hợp lệ hay không
-- còn special code bị loại nhầm hay không
-- số khách hàng
-- số hóa đơn
-- số sản phẩm
-- tổng doanh thu
-- phân phối Quantity
-- phân phối UnitPrice
-
-Phải có bảng:
-
-```text
-Metric | Before | After
-```
-
----
-
-# XV. SAU CLEANING: CHUYỂN SANG CUSTOMER-LEVEL
-
-Dataset ban đầu là:
-
-```text
-transaction-level
-```
-
-Nhưng mô hình cần dự đoán ở mức:
-
-```text
-customer-level
-```
-
-Vì vậy cần aggregate theo:
-
-```text
-CustomerID
-```
-
-Mỗi khách hàng cuối cùng nên có một dòng.
-
-Ví dụ:
-
-```text
-CustomerID
-Recency
-Frequency
-Monetary
-TotalQuantity
-UniqueProducts
-AverageOrderValue
-NumberOfInvoices
-Return
-```
-
----
-
-# XVI. FEATURE ENGINEERING
-
-## 1. Recency
-
-Số ngày từ lần mua gần nhất đến mốc quan sát.
-
-Ý tưởng:
-
-```text
-Recency = ReferenceDate - LastPurchaseDate
-```
-
-Recency thấp thường nghĩa là khách mới mua gần đây.
-
-## 2. Frequency
-
-Số lần/hóa đơn mua hàng.
-
-Ví dụ:
-
-```text
-Frequency = số InvoiceNo hợp lệ
-```
-
-## 3. Monetary
-
-Tổng giá trị chi tiêu.
-
-```text
-Monetary = tổng TotalSpent hợp lệ
-```
-
-## 4. Các feature bổ sung
-
-Có thể xem xét:
-
-```text
-TotalQuantity
-UniqueProducts
-AverageOrderValue
-NumberOfInvoices
-AverageQuantityPerInvoice
-CancellationCount
-ReturnCount
-Country
-```
-
-Không đưa tất cả feature vào một cách máy móc.
-
-Phải kiểm tra feature nào có ý nghĩa và có thể gây leakage.
-
----
-
-# XVII. ĐỊNH NGHĨA NHÃN RETURN
-
-Đây là phần chưa chốt và rất quan trọng.
-
-Không được tự tiện random label.
-
-Nên chia dữ liệu theo thời gian.
-
-Ví dụ ý tưởng:
-
-```text
-History Period
-        ↓
-dùng tạo feature
-        ↓
-Prediction Period
-        ↓
-kiểm tra khách có mua lại không
-```
-
-Ví dụ:
-
-```text
-01/12/2010 – 30/09/2011
-```
-
-là history.
-
-```text
-01/10/2011 – 09/12/2011
-```
-
-là future/prediction.
-
-Nếu khách hàng mua trong history:
-
-```text
-Return = 1
-```
-
-nếu khách tiếp tục mua trong prediction period.
-
-Nếu không:
-
-```text
-Return = 0
-```
-
-Mốc thời gian thực tế được kiểm tra và thống nhất dựa trên phân phối InvoiceDate.
-
----
-
-# XVIII. DATA LEAKAGE
-
-Đây là điểm bắt buộc phải chú ý.
-
-Không được tạo feature bằng dữ liệu của prediction period rồi dùng feature đó để dự đoán Return của chính prediction period.
-
-Ví dụ không được:
-
-```text
-Frequency = toàn bộ thời gian
-Return = mua trong thời gian cuối
-```
-
-vì Frequency khi đó đã chứa thông tin tương lai.
-
-Phải:
-
-```text
-Feature = history period
-Label = prediction period
-```
-
----
-
-# XIX. CHIA TRAIN / TEST
-
-Sau khi tạo bảng customer-level:
-
-```text
-CustomerID | features | Return
-```
-
-cần:
-- train set
-- validation nếu cần
-- test set
-
-Nếu dùng random split thì cần kiểm tra class distribution.
-
-Có thể dùng stratification nếu phù hợp.
-
-Nếu muốn nhấn mạnh bản chất dự đoán theo thời gian, có thể sử dụng temporal split thay vì random split.
-
----
-
-# XX. MODEL 1 – DECISION TREE
-
-Bắt buộc sử dụng:
-
-**Decision Tree Classifier**
-
-Mục tiêu:
-- dự đoán Return 0/1
-- có khả năng giải thích
-- quan sát feature importance
-- phân tích decision rules
-
-Cần thử kiểm soát overfitting bằng những tham số như:
-- max_depth
-- min_samples_split
-- min_samples_leaf
-
-Không cần dùng tất cả parameter nếu không cần.
-
-Kết quả cần có:
-
-```text
-Accuracy
-Precision
-Recall
-F1-score
-Confusion Matrix
-Feature Importance
-```
-
----
-
-# XXI. MODEL 2 – SUPPORT VECTOR MACHINE
-
-Bắt buộc sử dụng:
-
-**Support Vector Machine / SVC**
-
-SVM thường nhạy với scale của feature.
-
-Do đó cần:
-
-```text
-Feature Scaling
-```
-
-ví dụ:
-
-```text
-StandardScaler
-```
-
-Có thể thử kernel phù hợp, chẳng hạn:
-- linear
-- RBF
-
-nhưng không được thử tùy tiện quá nhiều mà không giải thích.
-
-Kết quả cần có:
-
-```text
-Accuracy
-Precision
-Recall
-F1-score
-Confusion Matrix
-```
-
----
-
-# XXII. XỬ LÝ CLASS IMBALANCE
-
-Trước khi train phải kiểm tra:
-
-```text
-Return = 0
-Return = 1
-```
-
-có bị mất cân bằng hay không.
-
-Không nên chỉ nhìn Accuracy.
-
-Nếu class imbalance lớn, cần xem:
-- Precision
-- Recall
-- F1
-- Confusion Matrix
-
-Có thể cân nhắc:
-- `class_weight`
-- stratified split
-
-nhưng phải dựa trên số liệu thực tế.
-
----
-
-# XXIII. ĐÁNH GIÁ HAI MÔ HÌNH
-
-Cuối cùng phải có bảng:
-
-```text
-Model           Accuracy    Precision    Recall    F1
-Decision Tree      ?           ?           ?       ?
-SVM                ?           ?           ?       ?
-```
-
-Sau đó phân tích:
-
-- Model nào tốt hơn?
-- Model nào Recall tốt hơn?
-- Model nào F1 tốt hơn?
-- Model nào ổn định hơn?
-- Vì sao?
-- Feature nào quan trọng?
-- Có overfitting không?
-
-Không được chỉ kết luận:
-
-> “Model A tốt hơn vì Accuracy cao hơn.”
-
----
-
-# XXIV. CẤU TRÚC FOLDER ĐỀ XUẤT
-
-```text
-OnlineRetail_Project/
-│
-├── README.md
-│
+Machine_learning_project-main/
+├── main.py                                  # Pipeline Data Cleaning & Validation hợp nhất
+├── README.md                                # Tài liệu chính của dự án
 ├── 00_project_docs/
-│   ├── RULES_TO_FINALIZE.md
-│   └── FILE_MANIFEST.txt
-│
+│   ├── AUDIT_REPORT.md                      # Báo cáo audit mã nguồn & dữ liệu
+│   ├── RULES_TO_FINALIZE.md                 # Phân tích xung đột & bảng rule ưu tiên
+│   ├── FEATURE_DICTIONARY.md                # Từ điển feature, cohort & giới hạn nhãn
+│   ├── MODEL_EVALUATION.md                  # Đánh giá & so sánh 2 mô hình theo 8 tiêu chí
+│   ├── MODEL_COMPARISON_REPORT.md           # Tóm tắt kết quả so sánh mô hình
+│   └── FILE_MANIFEST.txt                    # Danh mục file toàn dự án
 ├── 01_data/
 │   └── raw/
-│       └── Online Retail.xlsx
-│
+│       └── Online Retail.xlsx               # Dữ liệu gốc (chỉ đọc)
 ├── 02_cleaning/
-│   ├── missing_customers.py
-│   ├── cancellation.py
-│   ├── price_quantity.py
-│   ├── special_stockcode.py
-│   └── duplicate_consistency.py
-│
-├── 03_reports/
-│   ├── missing_customers_report.csv
-│   ├── cancellation_report.csv
-│   ├── price_quantity_report.csv
-│   ├── special_stockcode_report.csv
-│   ├── duplicate_consistency_report.csv
-│   ├── duplicate_consistency_report_enhanced.csv
-│   └── duplicate_group_summary.csv
-│
-├── 04_processed/
-│   └── cleaned_transactions.csv
-│
+│   ├── missing_customers.py                 # Phân tích thiếu CustomerID (R1..R6)
+│   ├── cancellation.py                      # Phân tích hóa đơn hủy (C), điều chỉnh (A), điều chỉnh kho
+│   ├── price_quantity.py                    # Phân tích giá, số lượng, log-IQR, Winsorization
+│   ├── special_stockcode.py                 # Phân loại StockCode sản phẩm thật vs mã đặc biệt
+│   └── duplicate_consistency.py             # Phát hiện exact duplicate & consistency flags
+├── 03_reports/                              # Báo cáo CSV từng module & validation tổng hợp
+├── 04_processed/                            # Dữ liệu sạch, khách vãng lai tách riêng, audit & summary
 ├── 05_feature_engineering/
-│   ├── customer_features.py
-│   └── customer_dataset.csv
-│
+│   ├── customer_features.py                 # Tạo dataset mức khách hàng & nhãn Return
+│   ├── customer_dataset.csv                 # 3,612 khách hàng × 17 cột
+│   ├── feature_summary.csv                  # Thống kê mô tả các feature
+│   ├── label_cohort_summary.csv             # Thống kê mốc thời gian & cohort
+│   └── feature_correlation.csv              # Ma trận tương quan giữa các feature
 ├── 06_modeling/
-│   ├── decision_tree/
-│   │   └── decision_tree.py
-│   │
-│   └── svm/
-│       └── svm.py
-│
-└── 07_results/
-    ├── evaluation_results.csv
-    ├── confusion_matrix/
-    └── figures/
+│   ├── common.py                            # FEATURE_COLS, train/test split, metrics, confusion matrix
+│   ├── evaluate_compare.py                  # Chạy & so sánh Decision Tree vs SVM
+│   ├── decision_tree/decision_tree.py       # DecisionTreeClassifier + GridSearchCV
+│   └── svm/svm.py                           # Pipeline(StandardScaler + SVC) + GridSearchCV
+├── 07_results/
+│   ├── evaluation_results.csv               # Bảng so sánh kết quả Test
+│   ├── confusion_matrix/                    # Ma trận nhầm lẫn của 2 mô hình
+│   └── figures/                             # Feature importance & Decision Tree rules
+└── tests/
+    └── test_pipeline.py                     # Unit & integration tests tự động
 ```
 
----
+## 7. Data Analysis
 
-# XXV. CÁC FILE HIỆN ĐÃ CÓ
+Chi tiết đối chiếu 5 module trên dữ liệu gốc được ghi nhận tại [AUDIT_REPORT.md](00_project_docs/AUDIT_REPORT.md) và [RULES_TO_FINALIZE.md](00_project_docs/RULES_TO_FINALIZE.md). Các xung đột chính đã được giải quyết:
+- **`PADS` (4 dòng):** Thống nhất là sản phẩm thật (`SAN_PHAM_NGOAI_MAU`); dòng giá `0.000` bị loại ở bước kiểm tra giá.
+- **`DCGS*` (45 dòng):** Thống nhất là sản phẩm thật (`SAN_PHAM_NGOAI_MAU`), nhưng 45/45 dòng thiếu `CustomerID` nên không vào tập modeling khách hàng.
+- **`Cancellation + SpecialCode` (584 dòng):** Ưu tiên loại `REMOVE_NON_PRODUCT_CODE` trước `Cancellation`.
+- **`Duplicate + lỗi khác` (71 nhóm):** Loại bản sao dư (`REMOVE_AS_EXACT_DUPLICATE_EXTRA`); dòng đại diện tiếp tục kiểm tra các rule nghiệp vụ thay vì giữ máy móc.
+- **`FREE_GIFT` (40 dòng có `CustomerID`, `UnitPrice = 0`):** Ghi nhận vào `03_reports/review_cases_report.csv` và loại khỏi tập tính tần suất mua (`REMOVE_ZERO_PRICE`).
 
-## Code
+## 8. Data Cleaning
 
-```text
-missing_customers.py
-cancellation.py
-price_quantity.py
-special_stockcode.py
-duplicate_consistency.py
-```
+5 module trong `02_cleaning/` cung cấp hàm `analyze_*` gắn cờ theo `RowID` mà **không tự ý xóa dòng nối tiếp nhau**:
+- `missing_customers.py`: `analyze_missing_customers()`
+- `cancellation.py`: `analyze_cancellations()`
+- `price_quantity.py`: `analyze_price_quantity(..., fit_mask=...)`
+- `special_stockcode.py`: `analyze_special_stockcodes()`
+- `duplicate_consistency.py`: `analyze_duplicates()`
 
-## Reports
+## 9. Preprocessing Pipeline
 
-```text
-missing_customers_report.csv
-cancellation_report.csv
-price_quantity_report.csv
-special_stockcode_report.csv
-duplicate_consistency_report.csv
-duplicate_consistency_report_enhanced.csv
-duplicate_group_summary.csv
-```
-
-## Dataset
+Pipeline trong `main.py` thực thi theo luồng:
 
 ```text
 Online Retail.xlsx
+  → Schema Validation & RowID (= index + 2)
+  → Run 5 Analysis Modules (fit thresholds ONLY on History Period <= 2011-09-30)
+  → Merge Flags on RowID (1-to-1)
+  → Apply Priority Cleaning Rules
+  → FinalDecision + FinalReason (zero double-count)
+  → Post-Cleaning Validation (14 checks)
+  → Atomic Write Outputs (04_processed/* & 03_reports/*)
 ```
 
----
+Mỗi dòng nhận một `FinalDecision` thống nhất trong `{KEEP, KEEP_AS_DUPLICATE_REPRESENTATIVE, KEEP_SEPARATELY, REMOVE_AS_EXACT_DUPLICATE_EXTRA, REMOVE}`:
+- `KEEP` (`394,819`) + `KEEP_AS_DUPLICATE_REPRESENTATIVE` (`4,836`) = **`399,655` dòng** lưu tại `04_processed/cleaned_transactions.csv` (`391,151` bán hợp lệ + `8,504` hủy đơn).
+- `KEEP_SEPARATELY` = **`131,387` dòng** bán vãng lai hợp lệ thiếu `CustomerID`, lưu riêng tại `04_processed/anonymous_transactions.csv`.
+- `REMOVE` (`5,599`) + `REMOVE_AS_EXACT_DUPLICATE_EXTRA` (`5,268`) = **`10,867` dòng** loại bỏ.
+- Tổng: `399,655 + 131,387 + 10,867 = 541,909` dòng gốc.
 
-# XXVI. TRẠNG THÁI DỰ ÁN HIỆN TẠI
+## 10. Data Validation
 
-## ĐÃ XONG
+Kết quả kiểm tra sau làm sạch (`03_reports/before_after_comparison.csv`):
 
-### Data Analysis
-- [x] Dataset exploration
-- [x] Missing values
-- [x] CustomerID analysis
-- [x] Cancellation analysis
-- [x] Quantity analysis
-- [x] UnitPrice analysis
-- [x] Special StockCode analysis
-- [x] Duplicate analysis
-- [x] Duplicate consistency
+| Metric | Before | After | Difference | Status |
+|---|---:|---:|---:|---|
+| Input Rows | 541,909 | 541,909 | 0 | PASS |
+| Kept Rows (Customer-level Modeling) | 0 | 399,655 | +399,655 | PASS |
+| Kept Separately (Anonymous Sales) | 0 | 131,387 | +131,387 | PASS |
+| Removed Rows (Total) | 0 | 10,867 | +10,867 | PASS |
+| RowID Count (Audit) | 541,909 | 541,909 | 0 | PASS |
+| Exact Duplicate Extra Rows | 5,268 | 0 | -5,268 | PASS |
+| Missing CustomerID Rows | 135,080 | 0 | -135,080 | PASS |
+| Invalid Quantity Rows (0 or Non-C < 0) | 1,336 | 0 | -1,336 | PASS |
+| Invalid UnitPrice Rows (<= 0) | 2,517 | 0 | -2,517 | PASS |
+| Non-Product StockCode Rows | 2,946 | 0 | -2,946 | PASS |
+| Unique Customers | 4,372 | 4,361 | -11 | INFO |
+| Unique Invoices | 25,900 | 21,781 | -4,119 | INFO |
+| Unique StockCodes | 4,070 | 3,676 | -394 | INFO |
+| Total Net Revenue (TotalSpent) | 9,747,747.93 | 8,265,476.93 | -1,482,271.00 | INFO |
 
-### Preprocessing design
-- [x] 5 module riêng
-- [x] Report CSV
-- [x] Rule ban đầu
-- [x] Duplicate + Consistency nâng cao
+## 11. Customer-level Aggregation
 
-## CHƯA XONG
+Từ `399,655` dòng sạch (`4,361` khách hàng), `05_feature_engineering/customer_features.py` chọn cohort gồm **`3,612` khách hàng** có ít nhất 1 giao dịch mua hợp lệ trong History Period (`<= 2011-09-30 23:59:59`):
+- Loại `35` khách hàng chỉ có đơn hủy trong History Period.
+- Loại `714` khách hàng mới chỉ xuất hiện ở Prediction Period.
 
-- [ ] Chốt rule cuối
-- [ ] Sửa xung đột giữa các module
-- [ ] Viết `main.py`
-- [ ] Tạo `cleaned_transactions.csv`
-- [ ] Kiểm tra dữ liệu sạch cuối
-- [ ] Customer-level aggregation
-- [ ] Feature engineering hoàn chỉnh
-- [ ] Xác định History Period
-- [ ] Xác định Prediction Period
-- [ ] Tạo Return label
-- [ ] Train/Test
-- [ ] Decision Tree
-- [ ] SVM
-- [ ] Hyperparameter tuning phù hợp
-- [ ] Evaluation
-- [ ] Confusion Matrix
-- [ ] So sánh hai model
-- [ ] Viết báo cáo
-- [ ] Chuẩn bị slide
+## 12. Feature Engineering
 
----
+Chi tiết định nghĩa và kiểm tra tương quan xem tại [FEATURE_DICTIONARY.md](00_project_docs/FEATURE_DICTIONARY.md):
+- **11 đặc trưng đưa vào mô hình (`FEATURE_COLS`):** `Recency`, `Frequency`, `Monetary`, `TotalQuantity`, `UniqueProducts`, `AverageOrderValue`, `AverageQuantityPerInvoice`, `CustomerTenureDays`, `CancellationCount`, `ReturnCount`, `IsUK`.
+- Các cột `NumberOfInvoices` ($r = 0.985$ với `Frequency`), `GrossMonetary` ($r = 0.998$ với `Monetary`) và `Monetary_capped` ($r = 0.9799$ với `Monetary`) được tạo trong `customer_dataset.csv` nhưng loại khỏi `FEATURE_COLS` để tránh trùng lặp thông tin.
 
-# XXVII. YÊU CẦU AI KHI TIẾP TỤC LÀM DỰ ÁN
+## 13. Return Label Definition
 
-Khi AI được cung cấp folder project:
+- **History Period:** `2010-12-01 08:26:00` → `2011-09-30 23:59:59` (`303.65` ngày, `268,701` dòng sạch).
+- **Prediction Period:** `2011-10-01 00:00:00` → `2011-12-09 12:50:00` (`69.53` ngày, `130,954` dòng sạch).
+- **Phân bố nhãn (`3,612` khách hàng):**
+  - `Return = 1`: `1,837` (`50.86%`)
+  - `Return = 0`: `1,775` (`49.14%`)
 
-## Không được làm ngay
-- không tự ý sửa 5 code
-- không tự ý tạo cleaned dataset
-- không tự ý đổi thuật toán
-- không tự ý đổi định nghĩa Return
-- không tự ý loại dữ liệu chỉ vì thấy giá trị âm/0
+## 14. Data Leakage Prevention
 
-## Phải làm theo thứ tự
+1. **Cleaning & Winsorize:** `qty_extreme = 20,736.0`, `qty_high = 498.83`, `val_extreme = 1,393.29`, `spent_cap = 900.88` và median price của từng `StockCode` chỉ fit trên History Period (`<= 2011-09-30`).
+2. **Temporal Feature/Label Split:** Toàn bộ 11 feature đầu vào chỉ dùng dữ liệu History Period; nhãn `Return` chỉ dùng dữ liệu Prediction Period.
+3. **Model Preprocessing:** Chia Train/Test (`80/20`, `stratify=y`, `random_state=42`); `StandardScaler` của SVM nằm trong `sklearn.pipeline.Pipeline`, chỉ fit trên từng fold train của CV và trên `X_train`; tập Test (`723` mẫu) chỉ dùng để đánh giá cuối cùng.
 
-### Phase 1 – Audit
+## 15. Decision Tree
 
-Đọc:
+- Script: `06_modeling/decision_tree/decision_tree.py` (`DecisionTreeClassifier(criterion="entropy", random_state=42)`).
+- 5-fold `GridSearchCV` (scoring `f1`, trên tập Train `2,889` mẫu).
+- Tham số tối ưu: `{'class_weight': None, 'max_depth': 6, 'min_samples_leaf': 5, 'min_samples_split': 20}`.
+- 4 đặc trưng quan trọng nhất: `Frequency` (`0.4494`), `CustomerTenureDays` (`0.1411`), `UniqueProducts` (`0.1279`), `Recency` (`0.1083`).
 
-```text
-README.md
-↓
-02_cleaning/*
-↓
-03_reports/*
+## 16. SVM
+
+- Script: `06_modeling/svm/svm.py` (`Pipeline([("scaler", StandardScaler()), ("svc", SVC(random_state=42))])`).
+- 5-fold `GridSearchCV` thử cả `linear` và `rbf` kernel với `C` và `class_weight`.
+- Tham số tối ưu: `{'svc__C': 10.0, 'svc__class_weight': None, 'svc__gamma': 'scale', 'svc__kernel': 'rbf'}`.
+
+## 17. Evaluation Metrics
+
+- `Accuracy`, `Precision`, `Recall`, `F1-score`, `Balanced Accuracy`, `ROC-AUC`, `Confusion Matrix`, `Train_F1`, `Overfit_Gap_F1`, `TrainTimeSec`.
+- Tỷ lệ lớp gần cân bằng (`50.86%` / `49.14%`), không cần oversampling/SMOTE.
+
+## 18. Model Comparison
+
+Kết quả trên tập Test (`723` khách hàng, từ `07_results/evaluation_results.csv`):
+
+| Model | Accuracy | Precision | Recall | F1 | Balanced Accuracy | ROC-AUC | Train F1 | Overfit Gap (F1) | Train Time (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Decision Tree** | 0.6750 | 0.7152 | 0.6005 | 0.6529 | 0.6763 | 0.7261 | 0.6875 | +0.0346 | 12.79 |
+| **SVM (`StandardScaler + SVC`)** | **0.7054** | **0.7460** | **0.6386** | **0.6881** | **0.7066** | **0.7554** | 0.6839 | **-0.0042** | **10.74** |
+
+Chi tiết phân tích 8 tiêu chí xem tại [MODEL_EVALUATION.md](00_project_docs/MODEL_EVALUATION.md).
+
+## 19. How to Install
+
+```powershell
+python -m pip install pandas numpy openpyxl scikit-learn
 ```
 
-Sau đó:
+## 20. How to Run
 
-1. Đối chiếu code và report.
-2. Tìm rule trùng nhau.
-3. Tìm rule mâu thuẫn.
-4. Xác định các loại dữ liệu overlap.
-5. Đưa ra bảng rule cuối.
+Chạy lần lượt từ thư mục gốc `Machine_learning_project-main/`:
 
-### Phase 2 – Final preprocessing
+```powershell
+# 1. Data Cleaning & Validation
+python main.py
 
-Sau khi rule được thống nhất:
+# 2. Customer-level Feature Engineering & Temporal Split
+python 05_feature_engineering\customer_features.py
 
-1. Viết `main.py`.
-2. Luôn đọc file gốc.
-3. Tạo RowID.
-4. Chạy các module.
-5. Merge các flags.
-6. Tạo `FinalDecision`.
-7. Tạo `FinalReason`.
-8. Tạo cleaned dataset.
-9. Xuất báo cáo before/after.
+# 3. Huấn luyện, đánh giá & so sánh Decision Tree vs SVM
+python 06_modeling\evaluate_compare.py
 
-### Phase 3 – Customer-level
-
-1. Aggregate theo CustomerID.
-2. Tạo RFM.
-3. Tạo feature bổ sung.
-4. Chọn history period.
-5. Chọn prediction period.
-6. Tạo Return.
-
-### Phase 4 – Machine Learning
-
-1. Chuẩn bị X/y.
-2. Kiểm tra class imbalance.
-3. Train/test.
-4. Decision Tree.
-5. SVM.
-6. Scale feature cho SVM.
-7. Evaluate.
-8. Compare.
-
-### Phase 5 – Báo cáo
-
-Báo cáo cần giải thích:
-
-```text
-Problem
-↓
-Dataset
-↓
-Data Analysis
-↓
-Data Cleaning
-↓
-Feature Engineering
-↓
-Label Definition
-↓
-Decision Tree
-↓
-SVM
-↓
-Evaluation
-↓
-Comparison
-↓
-Conclusion
+# 4. Chạy bộ Unit & Integration Tests
+python -m unittest discover -s tests -v
 ```
 
-AI phải ưu tiên **tính nhất quán, khả năng truy vết dữ liệu và khả năng giải thích**, không được chỉ tối ưu Accuracy.
+## 21. Project Results
 
----
+- **Cleaning:** `541,909` dòng gốc → `399,655` dòng modeling sạch + `131,387` dòng vãng lai tách riêng + `10,867` dòng loại bỏ (10/10 kiểm tra toàn vẹn đạt `PASS`).
+- **Cohort:** `3,612` khách hàng (`1,837` `Return=1`, `1,775` `Return=0`), `0` giá trị thiếu.
+- **Mô hình tốt nhất về hiệu năng tổng thể:** **SVM (`StandardScaler + SVC`, RBF kernel)** với `F1 = 0.6881`, `Balanced Accuracy = 0.7066`, `ROC-AUC = 0.7554`, không overfit (`Overfit_Gap_F1 = -0.0042`).
+- **Mô hình giải thích nghiệp vụ:** **Decision Tree** cung cấp tập luật rõ ràng tại `07_results/figures/decision_tree_rules.txt`.
 
-# XXVIII. MỤC TIÊU CUỐI CÙNG
+## 22. Limitations
 
-Đầu ra cuối cùng của project phải là:
+1. **Right-censoring cuối dataset:** Dữ liệu kết thúc giữa ngày `2011-12-09 12:50:00` (chỉ có `69.53` ngày cho Prediction Period và không phủ hết mùa mua sắm tháng 12).
+2. **Giới hạn thông tin nhân khẩu học / marketing:** Dataset chỉ có thông tin giao dịch và quốc gia (`91%` UK), không có dữ liệu nhân khẩu học, kênh tiếp thị hay danh mục sản phẩm chuẩn hóa.
+3. **Tính thời vụ (Seasonality):** History Period (`10` tháng) và Prediction Period (`~2.3` tháng quý IV) khác nhau về mùa vụ; đánh giá bằng random stratified split trong cùng một cohort thời gian chưa kiểm chứng khả năng tổng quát sang năm tài chính kế tiếp.
 
-```text
-Online Retail.xlsx
-        ↓
-Cleaned Transactions
-        ↓
-Customer-level Dataset
-        ↓
-Return Prediction Dataset
-        ↓
-Decision Tree
-        +
-SVM
-        ↓
-Evaluation
-        ↓
-Comparison
-        ↓
-Kết luận về khả năng dự đoán khách hàng quay lại mua hàng
-```
+## 23. Future Improvements
 
-Đây là toàn bộ hướng đi của dự án. Bất kỳ AI nào tiếp tục làm việc với project phải xem đây là context chính và không tự ý thay đổi mục tiêu đề tài.
+- Bổ sung **Rolling-origin / Expanding-window Temporal Validation** qua nhiều mốc cutoff khác nhau.
+- Khai thác đặc trưng văn bản từ `Description` (TF-IDF / nhóm sản phẩm) và đặc trưng xu hướng chi tiêu theo tháng (`trend slope`).
+- Thử nghiệm thêm các mô hình ensemble (Random Forest, Gradient Boosting) làm baseline tham chiếu bên cạnh Decision Tree và SVM.
+
+## 24. Project Progress
+
+### Completed
+- [x] Repository Audit (`00_project_docs/AUDIT_REPORT.md`)
+- [x] Rule Conflict Resolution (`00_project_docs/RULES_TO_FINALIZE.md`)
+- [x] Refactored 5 Cleaning Modules + Unified `main.py`
+- [x] Post-Cleaning Validation (`03_reports/before_after_comparison.csv`)
+- [x] Customer-level Feature Engineering & Leakage Prevention (`05_feature_engineering/customer_features.py`, `FEATURE_DICTIONARY.md`)
+- [x] Decision Tree & SVM Training + 5-fold CV + Balanced Accuracy (`06_modeling/*`)
+- [x] Model Evaluation & Comparison (`07_results/*`, `MODEL_EVALUATION.md`, `MODEL_COMPARISON_REPORT.md`)
+- [x] Documentation & README Synchronization
+- [x] Automated Unit & Integration Tests (`tests/test_pipeline.py`)
+
+### In Progress
+- Không có hạng mục đang dang dở.
+
+### Not Started
+- Triển khai các hướng mở rộng ở Mục 23 (Rolling-origin validation, NLP trên `Description`).

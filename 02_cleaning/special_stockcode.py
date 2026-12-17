@@ -73,10 +73,23 @@ def classify_stock_code(stock_code) -> str:
 
 def assign_stock_code_groups(df: pd.DataFrame) -> pd.DataFrame:
     result = df.copy()
+    if "RowID" not in result.columns:
+        result.insert(0, "RowID", result.index + 2)
     group_map = {code: classify_stock_code(code) for code in result["StockCode"].unique()}
     result["StockCodeGroup"] = result["StockCode"].map(group_map)
     result["IsProduct"] = result["StockCodeGroup"].isin(KEPT_GROUPS)
     return result
+
+
+def analyze_special_stockcodes(df: pd.DataFrame) -> pd.DataFrame:
+    """Return per-RowID StockCode classification flags without dropping any rows."""
+    grouped_df = assign_stock_code_groups(df)
+    return pd.DataFrame({
+        "RowID": grouped_df["RowID"].to_numpy(),
+        "StockCodeGroup": grouped_df["StockCodeGroup"].to_numpy(),
+        "Flag_IsProductCode": grouped_df["IsProduct"].astype(bool).to_numpy(),
+        "Flag_NonProductCode": (~grouped_df["IsProduct"]).astype(bool).to_numpy(),
+    }, index=grouped_df.index)
 
 
 def summarize_special_stock_codes(df: pd.DataFrame) -> pd.DataFrame:
